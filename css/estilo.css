@@ -6,9 +6,11 @@
     --ifmg-vermelho: #C62828;
     --cinza-fundo: #F5F7F6;
     --texto: #333333;
+    --title: #FFFFFF;
 }
 
 body {
+
     font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     background-color: var(--cinza-fundo);
     color: var(--texto);
@@ -33,7 +35,11 @@ body {
     box-shadow: 0 4px 12px rgba(0,0,0,0.08);
 }
 
-h1, h2, h3 { color: var(--ifmg-verde); margin-top: 0; }
+h1 {
+    color: var(--title)
+}
+
+
 
 .form-group { margin-bottom: 15px; }
 .form-group label { display: block; font-weight: bold; margin-bottom: 5px; font-size: 0.9em; }
