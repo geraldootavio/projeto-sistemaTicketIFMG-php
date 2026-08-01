@@ -20,4 +20,53 @@ function dispararSmsPesquisa($telefone, $nome, $usuario_id) {
     
     return true;
 }
+
+// Retorna a data e hora formatadas em português (ex: Sábado, 01 de agosto de 2026 às 12:50)
+function getDataHoraFormatadaPTBR() {
+    date_default_timezone_set('America/Sao_Paulo');
+    $dias_semana = [
+        'Sunday'    => 'Domingo',
+        'Monday'    => 'Segunda-feira',
+        'Tuesday'   => 'Terça-feira',
+        'Wednesday' => 'Quarta-feira',
+        'Thursday'  => 'Quinta-feira',
+        'Friday'    => 'Sexta-feira',
+        'Saturday'  => 'Sábado'
+    ];
+    $meses = [
+        1  => 'janeiro',
+        2  => 'fevereiro',
+        3  => 'março',
+        4  => 'abril',
+        5  => 'maio',
+        6  => 'junho',
+        7  => 'julho',
+        8  => 'agosto',
+        9  => 'setembro',
+        10 => 'outubro',
+        11 => 'novembro',
+        12 => 'dezembro'
+    ];
+
+    $dia_semana = $dias_semana[date('l')];
+    $dia = date('d');
+    $mes = $meses[(int)date('n')];
+    $ano = date('Y');
+    $hora = date('H:i');
+
+    return "{$dia_semana}, {$dia} de {$mes} de {$ano} às {$hora}";
+}
+
+// Retorna saudação adequada com base no horário atual
+function getSaudacaoAtual() {
+    date_default_timezone_set('America/Sao_Paulo');
+    $hora = (int)date('H');
+    if ($hora >= 5 && $hora < 12) {
+        return 'Bom dia';
+    } elseif ($hora >= 12 && $hora < 18) {
+        return 'Boa tarde';
+    } else {
+        return 'Boa noite';
+    }
+}
 ?>

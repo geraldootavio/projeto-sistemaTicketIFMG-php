@@ -104,6 +104,10 @@ $payload_catraca = "IFMG-RU-ACCESS:" . $aluno['id'] . ":" . $token_qr;
 
 // Cálculo de tickets ativos (Preço por ticket: R$ 5,00)
 $tickets_ativos = max(0, floor($aluno['saldo'] / 5.00));
+
+// Data, hora e saudação dinâmicas do dia atual
+$data_hora_atual = getDataHoraFormatadaPTBR();
+$saudacao_atual = getSaudacaoAtual();
 ?>
 <!DOCTYPE html>
 <html lang="pt-br">
@@ -195,8 +199,8 @@ $tickets_ativos = max(0, floor($aluno['saldo'] / 5.00));
             <?php if ($page === 'inicio'): ?>
                 <!-- SCREENSHOT 3: INÍCIO / DASHBOARD -->
                 <header class="main-header">
-                    <h2 class="greeting-title">Boa noite, <?php echo htmlspecialchars($primeiro_nome); ?>!</h2>
-                    <div class="greeting-date">Quinta-feira, 23 de julho de 2026</div>
+                    <h2 class="greeting-title"><?php echo $saudacao_atual; ?>, <?php echo htmlspecialchars($primeiro_nome); ?>!</h2>
+                    <div class="greeting-date greeting-date-live"><?php echo $data_hora_atual; ?></div>
                 </header>
 
                 <!-- STATS GRID (4 CARDS) -->
@@ -355,7 +359,7 @@ $tickets_ativos = max(0, floor($aluno['saldo'] / 5.00));
                 <!-- SCREENSHOT 4: CARDÁPIO DO DIA -->
                 <header class="main-header">
                     <h2 class="greeting-title">Cardápio do Dia</h2>
-                    <div class="greeting-date">Quinta-feira, 23 de julho de 2026</div>
+                    <div class="greeting-date greeting-date-live"><?php echo $data_hora_atual; ?></div>
                 </header>
 
                 <div class="meal-toggle-bar">
@@ -660,6 +664,24 @@ $tickets_ativos = max(0, floor($aluno['saldo'] / 5.00));
                 pix.classList.remove('selected');
             }
         }
+
+        // Atualização em tempo real do relógio no header
+        function atualizarRelogioHeader() {
+            const elementos = document.querySelectorAll('.greeting-date-live');
+            if (!elementos.length) return;
+            const agora = new Date();
+            const dias = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
+            const meses = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+            const diaSemana = dias[agora.getDay()];
+            const dia = String(agora.getDate()).padStart(2, '0');
+            const mes = meses[agora.getMonth()];
+            const ano = agora.getFullYear();
+            const hora = String(agora.getHours()).padStart(2, '0');
+            const min = String(agora.getMinutes()).padStart(2, '0');
+            const texto = `${diaSemana}, ${dia} de ${mes} de ${ano} às ${hora}:${min}`;
+            elementos.forEach(el => el.textContent = texto);
+        }
+        setInterval(atualizarRelogioHeader, 1000);
     </script>
 </body>
 </html>
