@@ -25,12 +25,20 @@ try {
       `telefone` varchar(20) DEFAULT '',
       `saldo` decimal(10,2) DEFAULT 42.50,
       `qrcode_token` varchar(64) DEFAULT '',
+      `is_admin` tinyint(1) DEFAULT 0,
       `criado_em` timestamp NOT NULL DEFAULT current_timestamp(),
       PRIMARY KEY (`id`),
       UNIQUE KEY `matricula` (`matricula`),
       UNIQUE KEY `cpf` (`cpf`),
       UNIQUE KEY `email` (`email`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    // Tenta adicionar a coluna is_admin caso a tabela já existisse previamente
+    try {
+        $pdo->exec("ALTER TABLE `usuarios` ADD COLUMN `is_admin` tinyint(1) DEFAULT 0;");
+    } catch (PDOException $ex) {
+        // Coluna já existe
+    }
 
     // Tabela cardapio
     $pdo->exec("CREATE TABLE IF NOT EXISTS `cardapio` (
@@ -70,11 +78,11 @@ try {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
     // Inserir usuário de teste "Matheus" se não existir
-    $stmt = $pdo->prepare("SELECT * FROM usuarios WHERE matricula = ? OR email = ?");
-    $stmt->execute(['202310045', 'matheus@aluno.ifmg.edu.br']);
+    $stmt = $pdo->prepare("SELECT * FROM usuarios WHERE matricula = ? OR email = ? OR cpf = ?");
+    $stmt->execute(['202310045', 'matheus@aluno.ifmg.edu.br', '123.456.789-00']);
     if (!$stmt->fetch()) {
         $senhaHash = password_hash('123456', PASSWORD_DEFAULT);
-        $stmtInsert = $pdo->prepare("INSERT INTO usuarios (matricula, cpf, email, data_nascimento, senha, nome, telefone, saldo, qrcode_token) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        $stmtInsert = $pdo->prepare("INSERT INTO usuarios (matricula, cpf, email, data_nascimento, senha, nome, telefone, saldo, qrcode_token, is_admin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)");
         $stmtInsert->execute([
             '202310045',
             '123.456.789-00',
@@ -86,7 +94,27 @@ try {
             42.50,
             bin2hex(random_bytes(16))
         ]);
-        echo "Usuário Matheus criado com sucesso!<br>";
+        echo "Usuário Aluno (Matheus) criado com sucesso!<br>";
+    }
+
+    // Inserir usuário Administrador se não existir
+    $stmtAdmin = $pdo->prepare("SELECT * FROM usuarios WHERE email = ? OR matricula = ? OR cpf = ?");
+    $stmtAdmin->execute(['admin@ifmg.edu.br', 'ADMIN001', '000.000.000-00']);
+    if (!$stmtAdmin->fetch()) {
+        $senhaAdminHash = password_hash('admin123', PASSWORD_DEFAULT);
+        $stmtInsertAdmin = $pdo->prepare("INSERT INTO usuarios (matricula, cpf, email, data_nascimento, senha, nome, telefone, saldo, qrcode_token, is_admin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)");
+        $stmtInsertAdmin->execute([
+            'ADMIN001',
+            '000.000.000-00',
+            'admin@ifmg.edu.br',
+            '1990-01-01',
+            $senhaAdminHash,
+            'Administrador do RU',
+            '+5531988888888',
+            0.00,
+            bin2hex(random_bytes(16))
+        ]);
+        echo "Usuário Administrador (admin@ifmg.edu.br) criado com sucesso!<br>";
     }
 
     echo "Banco de dados ru_ifmg configurado com sucesso!";

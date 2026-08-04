@@ -3,18 +3,10 @@ session_start();
 require_once 'config/db.php';
 require_once 'config/funcoes.php';
 
-// Auto-login test user ID 1 if session is empty for smooth demo/testing
+// Redireciona para o login caso não esteja autenticado
 if (empty($_SESSION['usuario_id'])) {
-    $stmtTest = $pdo->prepare("SELECT * FROM usuarios LIMIT 1");
-    $stmtTest->execute();
-    $testUser = $stmtTest->fetch();
-    if ($testUser) {
-        $_SESSION['usuario_id'] = $testUser['id'];
-        $_SESSION['nome'] = $testUser['nome'];
-    } else {
-        header("Location: index.php");
-        exit();
-    }
+    header("Location: index.php");
+    exit();
 }
 
 $usuario_id = $_SESSION['usuario_id'];
@@ -60,14 +52,6 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action_com
     }
 }
 
-// Processa avaliação do cardápio se enviado
-$msg_avaliacao = '';
-if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action_avaliar_cardapio'])) {
-    $nota = intval($_POST['nota'] ?? 5);
-    $stmtAval = $pdo->prepare("INSERT INTO pesquisas_satisfacao (usuario_id, nota, sugestao) VALUES (?, ?, 'Avaliação enviada pelo painel')");
-    $stmtAval->execute([$usuario_id, $nota]);
-    $msg_avaliacao = "Obrigado pela sua avaliação!";
-}
 
 // Busca Cardápio do Dia no MySQL
 $stmtCardapio = $pdo->prepare("SELECT * FROM cardapio WHERE data_cardapio = CURDATE()");
@@ -176,6 +160,14 @@ $saudacao_atual = getSaudacaoAtual();
                         Meu Saldo
                     </a>
                 </li>
+                <?php if (!empty($_SESSION['is_admin'])): ?>
+                    <li class="nav-item">
+                        <a href="admin.php" style="color: var(--accent-orange);">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>
+                            Área Admin
+                        </a>
+                    </li>
+                <?php endif; ?>
 
             </ul>
 
@@ -397,69 +389,6 @@ $saudacao_atual = getSaudacaoAtual();
                         <div class="menu-label">Opção Vegana</div>
                         <div class="menu-value"><?php echo htmlspecialchars($cardapio_hoje['opcao_vegetariana']); ?></div>
                     </div>
-                </div>
-
-                <!-- Informação Nutricional Estimada -->
-                <div class="card-box" style="margin-bottom: 1.5rem;">
-                    <div class="card-box-header">
-                        <h3 class="card-box-title">Informação Nutricional Estimada</h3>
-                    </div>
-                    <div class="nutrition-grid">
-                        <div class="nutrition-item">
-                            <div class="nutrition-icon">🔥</div>
-                            <div class="nutrition-val">780 kcal</div>
-                            <div class="nutrition-lbl">Calorias</div>
-                        </div>
-                        <div class="nutrition-item">
-                            <div class="nutrition-icon">📈</div>
-                            <div class="nutrition-val">38g</div>
-                            <div class="nutrition-lbl">Proteínas</div>
-                        </div>
-                        <div class="nutrition-item">
-                            <div class="nutrition-icon">🌽</div>
-                            <div class="nutrition-val">95g</div>
-                            <div class="nutrition-lbl">Carboidratos</div>
-                        </div>
-                        <div class="nutrition-item">
-                            <div class="nutrition-icon">💧</div>
-                            <div class="nutrition-val">22g</div>
-                            <div class="nutrition-lbl">Gorduras</div>
-                        </div>
-                        <div class="nutrition-item">
-                            <div class="nutrition-icon">🍃</div>
-                            <div class="nutrition-val">12g</div>
-                            <div class="nutrition-lbl">Fibras</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Avalie o cardápio de hoje -->
-                <div class="card-box">
-                    <div class="card-box-header">
-                        <div>
-                            <h3 class="card-box-title">Avalie o cardápio de hoje</h3>
-                            <div class="card-box-subtitle">Sua avaliação nos ajuda a melhorar!</div>
-                        </div>
-                    </div>
-
-                    <?php if (!empty($msg_avaliacao)): ?>
-                        <div class="alerta alerta-sucesso"><?php echo htmlspecialchars($msg_avaliacao); ?></div>
-                    <?php endif; ?>
-
-                    <form action="painel.php?page=cardapio" method="post" class="rating-box">
-                        <input type="hidden" name="action_avaliar_cardapio" value="1" />
-                        <input type="hidden" name="nota" id="notaInput" value="5" />
-                        
-                        <div class="stars-container" id="starsWrapper">
-                            <span data-star="1">☆</span>
-                            <span data-star="2">☆</span>
-                            <span data-star="3">☆</span>
-                            <span data-star="4">☆</span>
-                            <span data-star="5" class="active">★</span>
-                        </div>
-
-                        <button type="submit" class="btn-primary" style="width: auto; padding: 0.6rem 1.5rem;">Avaliar</button>
-                    </form>
                 </div>
 
             <?php elseif ($page === 'comprar'): ?>
