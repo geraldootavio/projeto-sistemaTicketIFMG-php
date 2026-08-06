@@ -69,4 +69,60 @@ function getSaudacaoAtual() {
         return 'Boa noite';
     }
 }
+
+// Retorna os preços de refeição parametrizados por categoria
+function obterPrecosRefeicao($pdo) {
+    $precos = [
+        'aluno'     => 5.00,
+        'servidor'  => 16.00,
+        'visitante' => 25.00
+    ];
+
+    try {
+        $stmt = $pdo->query("SELECT tipo_usuario, valor FROM config_precos");
+        while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $precos[$row['tipo_usuario']] = floatval($row['valor']);
+        }
+    } catch (PDOException $e) {
+        // Usa valores padrão em caso de exceção de tabela
+    }
+
+    return $precos;
+}
+
+// Retorna o valor cobrado para um tipo específico de usuário
+function obterPrecoPorTipo($pdo, $tipo) {
+    $precos = obterPrecosRefeicao($pdo);
+    $tipo = strtolower(trim($tipo));
+    return $precos[$tipo] ?? 5.00;
+}
+
+// Salva e atualiza os preços das categorias no banco de dados
+function atualizarPrecosRefeicao($pdo, $preco_aluno, $preco_servidor, $preco_visitante) {
+    $stmt = $pdo->prepare("
+        INSERT INTO config_precos (tipo_usuario, valor) VALUES 
+        ('aluno', ?),
+        ('servidor', ?),
+        ('visitante', ?)
+        ON DUPLICATE KEY UPDATE valor = VALUES(valor)
+    ");
+    return $stmt->execute([
+        floatval($preco_aluno),
+        floatval($preco_servidor),
+        floatval($preco_visitante)
+    ]);
+}
+
+// Retorna o rótulo amigável do tipo de usuário
+function getRotuloTipoUsuario($tipo) {
+    switch (strtolower(trim($tipo))) {
+        case 'servidor':
+            return 'Servidor / Docente';
+        case 'visitante':
+            return 'Visitante';
+        case 'aluno':
+        default:
+            return 'Estudante (Aluno)';
+    }
+}
 ?>

@@ -9,6 +9,7 @@ $nome = trim($_POST['nome'] ?? '');
 $matricula = trim($_POST['matricula'] ?? '');
 $cpf = trim($_POST['cpf'] ?? '');
 $email = trim($_POST['email'] ?? '');
+$tipo_usuario = trim($_POST['tipo_usuario'] ?? 'aluno');
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if (isset($_POST['action_step1'])) {
@@ -25,8 +26,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             $senha_hash = password_hash($senha, PASSWORD_DEFAULT);
 
             try {
-                $stmt = $pdo->prepare("INSERT INTO usuarios (nome, email, matricula, cpf, data_nascimento, senha) VALUES (?, ?, ?, ?, ?, ?)");
-                $stmt->execute([$nome, $email, $matricula, $cpf, $nascimento, $senha_hash]);
+                $stmt = $pdo->prepare("INSERT INTO usuarios (nome, email, matricula, cpf, data_nascimento, senha, tipo_usuario) VALUES (?, ?, ?, ?, ?, ?, ?)");
+                $stmt->execute([$nome, $email, $matricula, $cpf, $nascimento, $senha_hash, $tipo_usuario]);
 
                 header("Location: index.php?cadastrado=1");
                 exit();
@@ -113,8 +114,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     </div>
 
                     <div class="form-group">
+                        <label for="tipo_usuario" class="form-label">Categoria de Usuário</label>
+                        <select id="tipo_usuario" name="tipo_usuario" class="form-control" required>
+                            <option value="aluno" <?php echo $tipo_usuario === 'aluno' ? 'selected' : ''; ?>>Estudante / Aluno (R$ 5,00/refeição)</option>
+                            <option value="servidor" <?php echo $tipo_usuario === 'servidor' ? 'selected' : ''; ?>>Servidor / Docente (R$ 16,00/refeição)</option>
+                            <option value="visitante" <?php echo $tipo_usuario === 'visitante' ? 'selected' : ''; ?>>Visitante (R$ 25,00/refeição)</option>
+                        </select>
+                    </div>
+
+                    <div class="form-group">
                         <label for="email" class="form-label">E-mail institucional</label>
-                        <input type="email" id="email" name="email" class="form-control" placeholder="nome@aluno.ifmg.edu.br" value="<?php echo htmlspecialchars($email); ?>" required />
+                        <input type="email" id="email" name="email" class="form-control" placeholder="nome@ifmg.edu.br" value="<?php echo htmlspecialchars($email); ?>" required />
                     </div>
 
                     <button type="submit" name="action_step1" class="btn-primary">Continuar</button>
@@ -125,6 +135,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                     <input type="hidden" name="matricula" value="<?php echo htmlspecialchars($matricula); ?>" />
                     <input type="hidden" name="cpf" value="<?php echo htmlspecialchars($cpf); ?>" />
                     <input type="hidden" name="email" value="<?php echo htmlspecialchars($email); ?>" />
+                    <input type="hidden" name="tipo_usuario" value="<?php echo htmlspecialchars($tipo_usuario); ?>" />
 
                     <div class="form-group">
                         <label for="data_nascimento" class="form-label">Data de Nascimento</label>

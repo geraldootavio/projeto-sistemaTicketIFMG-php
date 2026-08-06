@@ -26,6 +26,7 @@ try {
       `saldo` decimal(10,2) DEFAULT 42.50,
       `qrcode_token` varchar(64) DEFAULT '',
       `is_admin` tinyint(1) DEFAULT 0,
+      `tipo_usuario` enum('aluno','servidor','visitante') DEFAULT 'aluno',
       `criado_em` timestamp NOT NULL DEFAULT current_timestamp(),
       PRIMARY KEY (`id`),
       UNIQUE KEY `matricula` (`matricula`),
@@ -33,11 +34,30 @@ try {
       UNIQUE KEY `email` (`email`)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
 
-    // Tenta adicionar a coluna is_admin caso a tabela já existisse previamente
+    // Tenta adicionar colunas caso a tabela já existisse previamente
     try {
         $pdo->exec("ALTER TABLE `usuarios` ADD COLUMN `is_admin` tinyint(1) DEFAULT 0;");
-    } catch (PDOException $ex) {
-        // Coluna já existe
+    } catch (PDOException $ex) {}
+
+    try {
+        $pdo->exec("ALTER TABLE `usuarios` ADD COLUMN `tipo_usuario` enum('aluno','servidor','visitante') DEFAULT 'aluno';");
+    } catch (PDOException $ex) {}
+
+    // Tabela config_precos (Configuração Financeira)
+    $pdo->exec("CREATE TABLE IF NOT EXISTS `config_precos` (
+      `tipo_usuario` enum('aluno','servidor','visitante') NOT NULL,
+      `valor` decimal(10,2) NOT NULL,
+      `atualizado_em` timestamp NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+      PRIMARY KEY (`tipo_usuario`)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;");
+
+    // Popula preços iniciais se a tabela estiver vazia
+    $stmtPrecosCount = $pdo->query("SELECT COUNT(*) FROM config_precos");
+    if ($stmtPrecosCount->fetchColumn() == 0) {
+        $pdo->exec("INSERT INTO `config_precos` (`tipo_usuario`, `valor`) VALUES 
+            ('aluno', 5.00),
+            ('servidor', 16.00),
+            ('visitante', 25.00);");
     }
 
     // Tabela cardapio

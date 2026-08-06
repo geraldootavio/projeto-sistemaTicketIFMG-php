@@ -38,14 +38,17 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action_deb
             $stmtBusca = $pdo->prepare("SELECT * FROM usuarios WHERE id = ?");
             $stmtBusca->execute([$usuario_id_qr]);
         } else {
-            $stmtBusca = $pdo->prepare("SELECT * FROM usuarios WHERE matricula = ? OR cpf = ? OR email = ? OR id = ?");
-            $stmtBusca->execute([$busca, $busca, $busca, intval($busca)]);
+            $stmtBusca = $pdo->prepare("SELECT * FROM usuarios WHERE matricula = ? OR cpf = ? OR email = ? OR nome = ? OR id = ? OR nome LIKE ? LIMIT 1");
+            $stmtBusca->execute([$busca, $busca, $busca, $busca, intval($busca), "%{$busca}%"]);
         }
 
         $aluno_encontrado = $stmtBusca->fetch();
 
         if ($aluno_encontrado) {
-            $preco_ticket = 5.00;
+            $tipo_u = strtolower(trim($aluno_encontrado['tipo_usuario'] ?? 'aluno'));
+            $preco_ticket = obterPrecoPorTipo($pdo, $tipo_u);
+            $rotulo_cat = getRotuloTipoUsuario($tipo_u);
+
             if ($aluno_encontrado['saldo'] >= $preco_ticket) {
                 try {
                     $pdo->beginTransaction();
@@ -55,48 +58,91 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action_deb
                     $stmtUpd->execute([$preco_ticket, $aluno_encontrado['id']]);
 
                     // Registra o consumo no histórico
-                    $stmtHist = $pdo->prepare("INSERT INTO historico (usuario_id, tipo, valor, descricao, data_hora) VALUES (?, 'consumo', ?, 'Consumo de Refeição no RU (Catraca)', NOW())");
-                    $stmtHist->execute([$aluno_encontrado['id'], $preco_ticket]);
+                    $stmtHist = $pdo->prepare("INSERT INTO historico (usuario_id, tipo, valor, descricao, data_hora) VALUES (?, 'consumo', ?, ?, NOW())");
+                    $desc = "Consumo de Refeição no RU - " . $rotulo_cat . " (Catraca)";
+                    $stmtHist->execute([$aluno_encontrado['id'], $preco_ticket, $desc]);
 
                     $pdo->commit();
 
                     $aluno_encontrado['saldo'] -= $preco_ticket;
-                    $msg_sucesso = "Refeição debitada com sucesso! Aluno: " . htmlspecialchars($aluno_encontrado['nome']) . " · Novo Saldo: R$ " . number_format($aluno_encontrado['saldo'], 2, ',', '.');
+                    $msg_sucesso = "Refeição debitada com sucesso! Cliente: " . htmlspecialchars($aluno_encontrado['nome']) . " (" . $rotulo_cat . ") · Valor Cobrado: R$ " . number_format($preco_ticket, 2, ',', '.') . " · Novo Saldo: R$ " . number_format($aluno_encontrado['saldo'], 2, ',', '.');
                 } catch (Exception $e) {
                     if ($pdo->inTransaction()) $pdo->rollBack();
                     $msg_erro = "Erro ao processar débito: " . $e->getMessage();
                 }
             } else {
-                $msg_erro = "Saldo insuficiente! O aluno " . htmlspecialchars($aluno_encontrado['nome']) . " possui apenas R$ " . number_format($aluno_encontrado['saldo'], 2, ',', '.') . " (Necessário: R$ 5,00).";
+                $msg_erro = "Saldo insuficiente! O cliente " . htmlspecialchars($aluno_encontrado['nome']) . " (" . $rotulo_cat . ") possui apenas R$ " . number_format($aluno_encontrado['saldo'], 2, ',', '.') . " (Valor necessário: R$ " . number_format($preco_ticket, 2, ',', '.') . ").";
             }
         } else {
-            $msg_erro = "Nenhum estudante encontrado com o código/matrícula informado.";
+            $msg_erro = "Nenhum usuário encontrado com os dados informados.";
         }
     } else {
         $msg_erro = "Por favor, digite a matrícula, CPF, e-mail ou escaneie o QR Code.";
     }
 }
 
+// 1.5 AÇÃO: ATUALIZAR PREÇOS DAS REFEIÇÕES (GESTÃO FINANCEIRA)
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action_atualizar_precos'])) {
+    $p_aluno = floatval(str_replace(',', '.', $_POST['preco_aluno'] ?? '5.00'));
+    $p_servidor = floatval(str_replace(',', '.', $_POST['preco_servidor'] ?? '16.00'));
+    $p_visitante = floatval(str_replace(',', '.', $_POST['preco_visitante'] ?? '25.00'));
+
+    if ($p_aluno >= 0 && $p_servidor >= 0 && $p_visitante >= 0) {
+        try {
+            atualizarPrecosRefeicao($pdo, $p_aluno, $p_servidor, $p_visitante);
+            $msg_sucesso = "Valores de cobrança das refeições atualizados com sucesso! (Alunos: R$ " . number_format($p_aluno, 2, ',', '.') . " | Servidores: R$ " . number_format($p_servidor, 2, ',', '.') . " | Visitantes: R$ " . number_format($p_visitante, 2, ',', '.') . ")";
+        } catch (Exception $e) {
+            $msg_erro = "Erro ao atualizar preços: " . $e->getMessage();
+        }
+    } else {
+        $msg_erro = "Por favor, informe valores válidos iguais ou superiores a zero.";
+    }
+}
+
+// Helper para identificar o ID do aluno na gestão manual de balcão
+function resolverIdAlunoBalcao($pdo) {
+    $target_id = intval($_POST['aluno_id'] ?? 0);
+    $busca_balcao = trim($_POST['busca_aluno_balcao'] ?? '');
+
+    if ($target_id <= 0 && !empty($busca_balcao)) {
+        $stmtFind = $pdo->prepare("SELECT id FROM usuarios WHERE is_admin = 0 AND (matricula = ? OR cpf = ? OR email = ? OR nome = ? OR id = ? OR nome LIKE ?) LIMIT 1");
+        $stmtFind->execute([$busca_balcao, $busca_balcao, $busca_balcao, $busca_balcao, intval($busca_balcao), "%{$busca_balcao}%"]);
+        $alunoF = $stmtFind->fetch();
+        if ($alunoF) {
+            $target_id = intval($alunoF['id']);
+        }
+    }
+    return $target_id;
+}
+
 // 2. AÇÃO: RECARGA MANUAL DE CRÉDITOS
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action_adicionar_credito'])) {
-    $target_user_id = intval($_POST['aluno_id'] ?? 0);
+    $target_user_id = resolverIdAlunoBalcao($pdo);
     $valor_recarga = floatval(str_replace(',', '.', $_POST['valor_recarga'] ?? '0'));
 
     if ($target_user_id > 0 && $valor_recarga > 0) {
-        try {
-            $pdo->beginTransaction();
+        $stmtCheck = $pdo->prepare("SELECT nome, saldo FROM usuarios WHERE id = ?");
+        $stmtCheck->execute([$target_user_id]);
+        $alunoTarget = $stmtCheck->fetch();
 
-            $stmtUpd = $pdo->prepare("UPDATE usuarios SET saldo = saldo + ? WHERE id = ?");
-            $stmtUpd->execute([$valor_recarga, $target_user_id]);
+        if ($alunoTarget) {
+            try {
+                $pdo->beginTransaction();
 
-            $stmtHist = $pdo->prepare("INSERT INTO historico (usuario_id, tipo, valor, descricao, data_hora) VALUES (?, 'compra', ?, 'Recarga Manual (Atendimento Admin)', NOW())");
-            $stmtHist->execute([$target_user_id, $valor_recarga]);
+                $stmtUpd = $pdo->prepare("UPDATE usuarios SET saldo = saldo + ? WHERE id = ?");
+                $stmtUpd->execute([$valor_recarga, $target_user_id]);
 
-            $pdo->commit();
-            $msg_sucesso = "Recarga de R$ " . number_format($valor_recarga, 2, ',', '.') . " realizada com sucesso!";
-        } catch (Exception $e) {
-            if ($pdo->inTransaction()) $pdo->rollBack();
-            $msg_erro = "Erro ao adicionar crédito: " . $e->getMessage();
+                $stmtHist = $pdo->prepare("INSERT INTO historico (usuario_id, tipo, valor, descricao, data_hora) VALUES (?, 'compra', ?, 'Recarga Manual (Atendimento Admin)', NOW())");
+                $stmtHist->execute([$target_user_id, $valor_recarga]);
+
+                $pdo->commit();
+                $msg_sucesso = "Recarga de R$ " . number_format($valor_recarga, 2, ',', '.') . " realizada com sucesso para " . htmlspecialchars($alunoTarget['nome']) . "!";
+            } catch (Exception $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                $msg_erro = "Erro ao adicionar crédito: " . $e->getMessage();
+            }
+        } else {
+            $msg_erro = "Estudante não encontrado.";
         }
     } else {
         $msg_erro = "Selecione um aluno e informe um valor de recarga válido.";
@@ -105,7 +151,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action_adi
 
 // 2.2 AÇÃO: REMOVER CRÉDITO / DÉBITO MANUAL DE CRÉDITOS
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action_remover_credito'])) {
-    $target_user_id = intval($_POST['aluno_id'] ?? 0);
+    $target_user_id = resolverIdAlunoBalcao($pdo);
     $valor_debito = floatval(str_replace(',', '.', $_POST['valor_recarga'] ?? '0'));
 
     if ($target_user_id > 0 && $valor_debito > 0) {
@@ -175,7 +221,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && isset($_POST['action_sal
 // DADOS GERAIS DO DASHBOARD ADMIN
 $page = $_GET['page'] ?? 'catraca';
 
-// Total de Alunos
+// Preços parametrizados vigentes por categoria
+$precos_vigentes = obterPrecosRefeicao($pdo);
+
+// Total de Alunos/Clientes Cadastrados
 $stmtTotalAlunos = $pdo->query("SELECT COUNT(*) FROM usuarios WHERE is_admin = 0");
 $total_alunos = $stmtTotalAlunos->fetchColumn();
 
@@ -203,7 +252,7 @@ $cardapio_admin = $stmtCardapioHoje->fetch() ?: [
     'suco' => ''
 ];
 
-// Busca Lista de Estudantes para aba Alunos
+// Busca Lista de Estudantes/Clientes para aba Alunos
 $stmtAlunosList = $pdo->query("SELECT * FROM usuarios WHERE is_admin = 0 ORDER BY nome ASC");
 $alunos_lista = $stmtAlunosList->fetchAll();
 
@@ -211,9 +260,36 @@ $alunos_lista = $stmtAlunosList->fetchAll();
 $stmtPesquisas = $pdo->query("SELECT p.*, u.nome, u.matricula FROM pesquisas_satisfacao p JOIN usuarios u ON p.usuario_id = u.id ORDER BY p.data_envio DESC LIMIT 20");
 $pesquisas_lista = $stmtPesquisas->fetchAll();
 
-// Busca Consumos Recentes da Catraca
-$stmtConsumos = $pdo->query("SELECT h.*, u.nome, u.matricula FROM historico h JOIN usuarios u ON h.usuario_id = u.id WHERE h.tipo = 'consumo' ORDER BY h.data_hora DESC LIMIT 15");
+// Busca Consumos Recentes da Catraca com tipo de usuário
+$stmtConsumos = $pdo->query("SELECT h.*, u.nome, u.matricula, u.tipo_usuario FROM historico h JOIN usuarios u ON h.usuario_id = u.id WHERE h.tipo = 'consumo' ORDER BY h.data_hora DESC LIMIT 15");
 $consumos_recentes = $stmtConsumos->fetchAll();
+
+// Métricas de Gestão Financeira
+$faturamento_total_refeicoes = $pdo->query("SELECT SUM(valor) FROM historico WHERE tipo = 'consumo'")->fetchColumn() ?: 0.00;
+$faturamento_hoje_refeicoes = $pdo->query("SELECT SUM(valor) FROM historico WHERE tipo = 'consumo' AND DATE(data_hora) = CURDATE()")->fetchColumn() ?: 0.00;
+$arrecadacao_total_recargas = $pdo->query("SELECT SUM(valor) FROM historico WHERE tipo = 'compra'")->fetchColumn() ?: 0.00;
+
+// Consumos e Faturamento por Categoria (Alunos, Servidores, Visitantes)
+$stmtCatStats = $pdo->query("
+    SELECT u.tipo_usuario, COUNT(h.id) as total_refeicoes, SUM(h.valor) as total_faturamento 
+    FROM historico h 
+    JOIN usuarios u ON h.usuario_id = u.id 
+    WHERE h.tipo = 'consumo' 
+    GROUP BY u.tipo_usuario
+");
+$cat_stats_raw = $stmtCatStats->fetchAll(PDO::FETCH_ASSOC);
+$stats_categorias = [
+    'aluno'     => ['qtd' => 0, 'valor' => 0.00],
+    'servidor'  => ['qtd' => 0, 'valor' => 0.00],
+    'visitante' => ['qtd' => 0, 'valor' => 0.00]
+];
+foreach ($cat_stats_raw as $row) {
+    $t = strtolower(trim($row['tipo_usuario'] ?? 'aluno'));
+    if (isset($stats_categorias[$t])) {
+        $stats_categorias[$t]['qtd'] = intval($row['total_refeicoes']);
+        $stats_categorias[$t]['valor'] = floatval($row['total_faturamento']);
+    }
+}
 
 $data_hora_atual = getDataHoraFormatadaPTBR();
 ?>
@@ -260,6 +336,12 @@ $data_hora_atual = getDataHoraFormatadaPTBR();
                     <a href="admin.php?page=alunos">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
                         Estudantes & Saldos
+                    </a>
+                </li>
+                <li class="nav-item <?php echo $page === 'financeiro' ? 'active' : ''; ?>">
+                    <a href="admin.php?page=financeiro">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                        Gestão Financeira
                     </a>
                 </li>
                 <li class="nav-item <?php echo $page === 'cardapio' ? 'active' : ''; ?>">
@@ -342,16 +424,17 @@ $data_hora_atual = getDataHoraFormatadaPTBR();
                     <div class="card-box-header">
                         <div>
                             <h3 class="card-box-title">Terminal de Débito de Refeição (Catraca do Refeitório)</h3>
-                            <div class="card-box-subtitle">Digite a Matrícula, CPF, E-mail ou escaneie o código QR gerado pelo smartphone do aluno</div>
+                            <div class="card-box-subtitle">Digite a Matrícula, CPF ou Nome do Aluno</div>
                         </div>
                     </div>
 
-                    <form action="admin.php?page=catraca" method="post" style="display: flex; gap: 1rem; align-items: flex-end;">
-                        <div class="form-group" style="flex: 1; margin-bottom: 0;">
-                            <label for="busca_aluno" class="form-label">Identificação do Aluno / Payload QR Code</label>
-                            <input type="text" id="busca_aluno" name="busca_aluno" class="form-control" placeholder="Ex: 202310045, 123.456.789-00 ou IFMG-RU-ACCESS:1:..." autofocus required />
+                    <form action="admin.php?page=catraca" method="post" style="display: flex; gap: 1rem; align-items: flex-end;" id="form_debitar_ticket">
+                        <div class="form-group autocomplete-container" style="margin-bottom: 0;">
+                            <label for="busca_aluno" class="form-label">Identificação do Aluno / Busca por Nome, Matrícula ou CPF</label>
+                            <input type="text" id="busca_aluno" name="busca_aluno" class="form-control" placeholder="Digite o Nome, Matrícula, CPF ou QR Code..." autocomplete="off" required />
+                            <div id="autocomplete_dropdown" class="autocomplete-dropdown"></div>
                         </div>
-                        <button type="submit" name="action_debitar_ticket" class="btn-primary" style="width: auto; padding: 0.8rem 2rem;">Debitar Ticket (R$ 5,00)</button>
+                        <button type="submit" name="action_debitar_ticket" class="btn-primary" style="width: auto; padding: 0.8rem 2rem;">Debitar Refeição</button>
                     </form>
                 </div>
 
@@ -363,15 +446,21 @@ $data_hora_atual = getDataHoraFormatadaPTBR();
 
                     <div class="transaction-list">
                         <?php if (count($consumos_recentes) > 0): ?>
-                            <?php foreach ($consumos_recentes as $item): ?>
+                            <?php foreach ($consumos_recentes as $item): 
+                                $t_cat_item = strtolower(trim($item['tipo_usuario'] ?? 'aluno'));
+                                $badge_item_class = 'badge-' . $t_cat_item;
+                            ?>
                                 <div class="transaction-item">
                                     <div class="trans-left">
                                         <div class="trans-icon out">
                                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="19" x2="12" y2="5"></line><polyline points="5 12 12 5 19 12"></polyline></svg>
                                         </div>
                                         <div>
-                                            <div class="trans-title"><?php echo htmlspecialchars($item['nome']); ?> (Matrícula: <?php echo htmlspecialchars($item['matricula']); ?>)</div>
-                                            <div class="trans-date"><?php echo date('d/m/Y - H:i:s', strtotime($item['data_hora'])); ?></div>
+                                            <div class="trans-title" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                                                <span><?php echo htmlspecialchars($item['nome']); ?> (Matrícula: <?php echo htmlspecialchars($item['matricula']); ?>)</span>
+                                                <span class="badge-tipo <?php echo $badge_item_class; ?>"><?php echo getRotuloTipoUsuario($t_cat_item); ?></span>
+                                            </div>
+                                            <div class="trans-date"><?php echo date('d/m/Y - H:i:s', strtotime($item['data_hora'])); ?> · <?php echo htmlspecialchars($item['descricao']); ?></div>
                                         </div>
                                     </div>
                                     <div class="trans-amount negative">
@@ -393,16 +482,11 @@ $data_hora_atual = getDataHoraFormatadaPTBR();
                     </div>
 
                     <form action="admin.php?page=alunos" method="post" style="display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap;">
-                        <div class="form-group" style="flex: 2; min-width: 250px; margin-bottom: 0;">
-                            <label for="aluno_id" class="form-label">Selecione o Estudante</label>
-                            <select id="aluno_id" name="aluno_id" class="form-control" required>
-                                <option value="">-- Selecione o Aluno --</option>
-                                <?php foreach ($alunos_lista as $a): ?>
-                                    <option value="<?php echo $a['id']; ?>">
-                                        <?php echo htmlspecialchars($a['nome']); ?> (Matrícula: <?php echo htmlspecialchars($a['matricula']); ?>) — Saldo Atual: R$ <?php echo number_format($a['saldo'], 2, ',', '.'); ?>
-                                    </option>
-                                <?php endforeach; ?>
-                            </select>
+                        <div class="form-group autocomplete-container" style="flex: 2; min-width: 280px; margin-bottom: 0;">
+                            <label for="busca_aluno_balcao" class="form-label">Identificação do Aluno / Busca por Nome, Matrícula ou CPF</label>
+                            <input type="text" id="busca_aluno_balcao" name="busca_aluno_balcao" class="form-control" placeholder="Digite o Nome, Matrícula ou CPF do aluno..." autocomplete="off" required />
+                            <input type="hidden" id="aluno_id_balcao" name="aluno_id" value="" />
+                            <div id="autocomplete_dropdown_balcao" class="autocomplete-dropdown"></div>
                         </div>
 
                         <div class="form-group" style="flex: 1; min-width: 150px; margin-bottom: 0;">
@@ -427,6 +511,7 @@ $data_hora_atual = getDataHoraFormatadaPTBR();
                             <thead>
                                 <tr style="border-bottom: 1px solid var(--border-card); color: var(--text-muted);">
                                     <th style="padding: 0.75rem;">Nome</th>
+                                    <th style="padding: 0.75rem;">Categoria</th>
                                     <th style="padding: 0.75rem;">Matrícula</th>
                                     <th style="padding: 0.75rem;">E-mail</th>
                                     <th style="padding: 0.75rem;">CPF</th>
@@ -436,17 +521,171 @@ $data_hora_atual = getDataHoraFormatadaPTBR();
                             </thead>
                             <tbody>
                                 <?php foreach ($alunos_lista as $a): 
-                                    $tkts = floor($a['saldo'] / 5.00);
+                                    $t_cat = strtolower(trim($a['tipo_usuario'] ?? 'aluno'));
+                                    $p_cat = $precos_vigentes[$t_cat] ?? 5.00;
+                                    $tkts = ($p_cat > 0) ? floor($a['saldo'] / $p_cat) : 0;
+                                    $badge_class = 'badge-' . $t_cat;
                                 ?>
                                     <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
                                         <td style="padding: 0.75rem; color: var(--text-white); font-weight: 600;"><?php echo htmlspecialchars($a['nome']); ?></td>
+                                        <td style="padding: 0.75rem;">
+                                            <span class="badge-tipo <?php echo $badge_class; ?>">
+                                                <?php echo getRotuloTipoUsuario($t_cat); ?>
+                                            </span>
+                                        </td>
                                         <td style="padding: 0.75rem; color: var(--text-muted);"><?php echo htmlspecialchars($a['matricula']); ?></td>
                                         <td style="padding: 0.75rem; color: var(--text-muted);"><?php echo htmlspecialchars($a['email']); ?></td>
                                         <td style="padding: 0.75rem; color: var(--text-muted);"><?php echo htmlspecialchars($a['cpf']); ?></td>
                                         <td style="padding: 0.75rem; color: var(--accent-green-light); font-weight: 700;">R$ <?php echo number_format($a['saldo'], 2, ',', '.'); ?></td>
-                                        <td style="padding: 0.75rem; color: var(--text-white);"><?php echo $tkts; ?> ticket(s)</td>
+                                        <td style="padding: 0.75rem; color: var(--text-white);"><?php echo $tkts; ?> ticket(s) <span style="font-size: 0.75rem; color: var(--text-muted);">(R$ <?php echo number_format($p_cat, 2, ',', '.'); ?>/un)</span></td>
                                     </tr>
                                 <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+            <!-- ABA FINANCEIRO: GESTÃO FINANCEIRA & TABELA DE PREÇOS -->
+            <?php elseif ($page === 'financeiro'): ?>
+                <div class="card-box" style="margin-bottom: 1.75rem;">
+                    <div class="card-box-header">
+                        <div>
+                            <h3 class="card-box-title">Controle Financeiro & Tabela de Preços por Categoria</h3>
+                            <div class="card-box-subtitle">Defina e altere os valores cobrados por refeição para Alunos, Servidores e Visitantes</div>
+                        </div>
+                    </div>
+
+                    <form action="admin.php?page=financeiro" method="post">
+                        <div class="price-config-grid">
+                            <!-- CARD ALUNOS -->
+                            <div class="price-card">
+                                <div class="price-card-header">
+                                    <span class="price-card-title">Estudantes / Alunos</span>
+                                    <span class="badge-tipo badge-aluno">Aluno</span>
+                                </div>
+                                <div style="font-size: 0.82rem; color: var(--text-muted);">Cobrança por refeição servida aos alunos</div>
+                                <div class="price-input-wrapper">
+                                    <span class="price-currency">R$</span>
+                                    <input type="text" name="preco_aluno" class="form-control price-input" value="<?php echo number_format($precos_vigentes['aluno'], 2, ',', '.'); ?>" required />
+                                </div>
+                            </div>
+
+                            <!-- CARD SERVIDORES -->
+                            <div class="price-card">
+                                <div class="price-card-header">
+                                    <span class="price-card-title">Servidores / Docentes</span>
+                                    <span class="badge-tipo badge-servidor">Servidor</span>
+                                </div>
+                                <div style="font-size: 0.82rem; color: var(--text-muted);">Cobrança por refeição para servidores e professores</div>
+                                <div class="price-input-wrapper">
+                                    <span class="price-currency">R$</span>
+                                    <input type="text" name="preco_servidor" class="form-control price-input" value="<?php echo number_format($precos_vigentes['servidor'], 2, ',', '.'); ?>" required />
+                                </div>
+                            </div>
+
+                            <!-- CARD VISITANTES -->
+                            <div class="price-card">
+                                <div class="price-card-header">
+                                    <span class="price-card-title">Visitantes / Externos</span>
+                                    <span class="badge-tipo badge-visitante">Visitante</span>
+                                </div>
+                                <div style="font-size: 0.82rem; color: var(--text-muted);">Cobrança por refeição para público externo</div>
+                                <div class="price-input-wrapper">
+                                    <span class="price-currency">R$</span>
+                                    <input type="text" name="preco_visitante" class="form-control price-input" value="<?php echo number_format($precos_vigentes['visitante'], 2, ',', '.'); ?>" required />
+                                </div>
+                            </div>
+                        </div>
+
+                        <button type="submit" name="action_atualizar_precos" class="btn-primary" style="max-width: 320px; padding: 0.85rem 1.5rem;">
+                            Salvar e Atualizar Tabela de Preços
+                        </button>
+                    </form>
+                </div>
+
+                <!-- INDICADORES E RESUMO DE FATURAMENTO -->
+                <div class="card-box" style="margin-bottom: 1.75rem;">
+                    <div class="card-box-header">
+                        <h3 class="card-box-title">Indicadores Financeiros Gerais</h3>
+                    </div>
+
+                    <section class="stats-grid" style="margin-bottom: 0;">
+                        <div class="stat-card">
+                            <div class="stat-header">
+                                <span class="stat-label">FATURAMENTO TOTAL</span>
+                                <div class="stat-icon">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>
+                                </div>
+                            </div>
+                            <div class="stat-value" style="color: var(--accent-green-light);">R$ <?php echo number_format($faturamento_total_refeicoes, 2, ',', '.'); ?></div>
+                            <div class="stat-subtext">total em refeições debitadas</div>
+                        </div>
+
+                        <div class="stat-card">
+                            <div class="stat-header">
+                                <span class="stat-label">FATURAMENTO HOJE</span>
+                                <div class="stat-icon">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>
+                                </div>
+                            </div>
+                            <div class="stat-value" style="color: #60a5fa;">R$ <?php echo number_format($faturamento_hoje_refeicoes, 2, ',', '.'); ?></div>
+                            <div class="stat-subtext">refeições debitadas hoje</div>
+                        </div>
+
+                        <div class="stat-card">
+                            <div class="stat-header">
+                                <span class="stat-label">RECARGAS VENDIDAS</span>
+                                <div class="stat-icon">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="4" width="22" height="16" rx="2" ry="2"></rect><line x1="1" y1="10" x2="23" y2="10"></line></svg>
+                                </div>
+                            </div>
+                            <div class="stat-value" style="color: #fbbf24;">R$ <?php echo number_format($arrecadacao_total_recargas, 2, ',', '.'); ?></div>
+                            <div class="stat-subtext">créditos inseridos pelos clientes</div>
+                        </div>
+                    </section>
+                </div>
+
+                <!-- CONSUMO DETALHADO POR CATEGORIA -->
+                <div class="card-box">
+                    <div class="card-box-header">
+                        <h3 class="card-box-title">Consumo e Faturamento por Categoria</h3>
+                    </div>
+
+                    <div style="overflow-x: auto;">
+                        <table style="width: 100%; border-collapse: collapse; text-align: left; font-size: 0.9rem;">
+                            <thead>
+                                <tr style="border-bottom: 1px solid var(--border-card); color: var(--text-muted);">
+                                    <th style="padding: 0.75rem;">Categoria</th>
+                                    <th style="padding: 0.75rem;">Preço por Refeição</th>
+                                    <th style="padding: 0.75rem;">Refeições Consumidas</th>
+                                    <th style="padding: 0.75rem;">Faturamento Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
+                                    <td style="padding: 0.75rem; color: var(--text-white); font-weight: 600;">
+                                        <span class="badge-tipo badge-aluno">Estudante / Aluno</span>
+                                    </td>
+                                    <td style="padding: 0.75rem; color: var(--accent-green-light); font-weight: 600;">R$ <?php echo number_format($precos_vigentes['aluno'], 2, ',', '.'); ?></td>
+                                    <td style="padding: 0.75rem; color: var(--text-white);"><?php echo $stats_categorias['aluno']['qtd']; ?> refeição(ões)</td>
+                                    <td style="padding: 0.75rem; color: var(--text-white); font-weight: 700;">R$ <?php echo number_format($stats_categorias['aluno']['valor'], 2, ',', '.'); ?></td>
+                                </tr>
+                                <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
+                                    <td style="padding: 0.75rem; color: var(--text-white); font-weight: 600;">
+                                        <span class="badge-tipo badge-servidor">Servidor / Docente</span>
+                                    </td>
+                                    <td style="padding: 0.75rem; color: var(--accent-green-light); font-weight: 600;">R$ <?php echo number_format($precos_vigentes['servidor'], 2, ',', '.'); ?></td>
+                                    <td style="padding: 0.75rem; color: var(--text-white);"><?php echo $stats_categorias['servidor']['qtd']; ?> refeição(ões)</td>
+                                    <td style="padding: 0.75rem; color: var(--text-white); font-weight: 700;">R$ <?php echo number_format($stats_categorias['servidor']['valor'], 2, ',', '.'); ?></td>
+                                </tr>
+                                <tr style="border-bottom: 1px solid rgba(255,255,255,0.04);">
+                                    <td style="padding: 0.75rem; color: var(--text-white); font-weight: 600;">
+                                        <span class="badge-tipo badge-visitante">Visitante / Externo</span>
+                                    </td>
+                                    <td style="padding: 0.75rem; color: var(--accent-green-light); font-weight: 600;">R$ <?php echo number_format($precos_vigentes['visitante'], 2, ',', '.'); ?></td>
+                                    <td style="padding: 0.75rem; color: var(--text-white);"><?php echo $stats_categorias['visitante']['qtd']; ?> refeição(ões)</td>
+                                    <td style="padding: 0.75rem; color: var(--text-white); font-weight: 700;">R$ <?php echo number_format($stats_categorias['visitante']['valor'], 2, ',', '.'); ?></td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
@@ -531,10 +770,139 @@ $data_hora_atual = getDataHoraFormatadaPTBR();
                         <?php else: ?>
                             <div class="trans-date" style="text-align: center; padding: 2rem;">Nenhuma pesquisa enviada pelos estudantes até o momento.</div>
                         <?php endif; ?>
-                    </div>
                 </div>
             <?php endif; ?>
         </main>
     </div>
+
+    <script>
+    document.addEventListener('DOMContentLoaded', function() {
+        function setupAutocomplete(inputId, dropdownId, hiddenId) {
+            const inputBusca = document.getElementById(inputId);
+            const dropdown = document.getElementById(dropdownId);
+            const inputHidden = hiddenId ? document.getElementById(hiddenId) : null;
+            let selectedIndex = -1;
+            let itemsData = [];
+
+            if (!inputBusca || !dropdown) return;
+
+            function fecharDropdown() {
+                dropdown.classList.remove('active');
+                dropdown.innerHTML = '';
+                selectedIndex = -1;
+                itemsData = [];
+            }
+
+            function buscarAlunos(query) {
+                fetch('api_buscar_alunos.php?q=' + encodeURIComponent(query))
+                    .then(res => res.json())
+                    .then(data => {
+                        itemsData = data;
+                        if (!Array.isArray(data) || data.length === 0) {
+                            fecharDropdown();
+                            return;
+                        }
+
+                        dropdown.innerHTML = '';
+                        selectedIndex = -1;
+
+                        data.forEach((aluno, index) => {
+                            const item = document.createElement('div');
+                            item.className = 'autocomplete-item';
+                            item.dataset.index = index;
+
+                            const saldoNum = parseFloat(aluno.saldo);
+                            const precoNum = parseFloat(aluno.preco_refeicao || 5.00);
+                            const saldoClass = saldoNum >= precoNum ? '' : 'insuficiente';
+                            const tipoCat = (aluno.tipo_usuario || 'aluno').toLowerCase();
+                            const badgeClass = 'badge-' + tipoCat;
+
+                            item.innerHTML = `
+                                <div class="autocomplete-item-name">
+                                    <span style="display: flex; align-items: center; gap: 0.4rem;">
+                                        ${aluno.nome}
+                                        <span class="badge-tipo ${badgeClass}">${aluno.tipo_rotulo || 'Aluno'}</span>
+                                    </span>
+                                    <span class="autocomplete-item-saldo ${saldoClass}">${aluno.saldo_formatado}</span>
+                                </div>
+                                <div class="autocomplete-item-meta">
+                                    Matrícula: ${aluno.matricula} · CPF: ${aluno.cpf} · Refeição: ${aluno.preco_refeicao_formatado || 'R$ 5,00'}
+                                </div>
+                            `;
+
+                            item.addEventListener('click', function() {
+                                inputBusca.value = aluno.nome;
+                                if (inputHidden) {
+                                    inputHidden.value = aluno.id;
+                                }
+                                fecharDropdown();
+                            });
+
+                            dropdown.appendChild(item);
+                        });
+
+                        dropdown.classList.add('active');
+                    })
+                    .catch(() => fecharDropdown());
+            }
+
+            inputBusca.addEventListener('input', function() {
+                if (inputHidden) inputHidden.value = '';
+                const val = this.value.trim();
+                buscarAlunos(val);
+            });
+
+            inputBusca.addEventListener('focus', function() {
+                const val = this.value.trim();
+                buscarAlunos(val);
+            });
+
+            inputBusca.addEventListener('keydown', function(e) {
+                const items = dropdown.querySelectorAll('.autocomplete-item');
+                if (!dropdown.classList.contains('active') || items.length === 0) return;
+
+                if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    selectedIndex = (selectedIndex + 1) % items.length;
+                    atualizarSelecao(items);
+                } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    selectedIndex = (selectedIndex - 1 + items.length) % items.length;
+                    atualizarSelecao(items);
+                } else if (e.key === 'Enter') {
+                    if (selectedIndex >= 0 && selectedIndex < items.length) {
+                        e.preventDefault();
+                        const sel = itemsData[selectedIndex];
+                        inputBusca.value = sel.nome;
+                        if (inputHidden) inputHidden.value = sel.id;
+                        fecharDropdown();
+                    }
+                } else if (e.key === 'Escape') {
+                    fecharDropdown();
+                }
+            });
+
+            function atualizarSelecao(items) {
+                items.forEach((it, idx) => {
+                    if (idx === selectedIndex) {
+                        it.classList.add('selected');
+                        it.scrollIntoView({ block: 'nearest' });
+                    } else {
+                        it.classList.remove('selected');
+                    }
+                });
+            }
+
+            document.addEventListener('click', function(e) {
+                if (!inputBusca.contains(e.target) && !dropdown.contains(e.target)) {
+                    fecharDropdown();
+                }
+            });
+        }
+
+        setupAutocomplete('busca_aluno', 'autocomplete_dropdown', null);
+        setupAutocomplete('busca_aluno_balcao', 'autocomplete_dropdown_balcao', 'aluno_id_balcao');
+    });
+    </script>
 </body>
 </html>
