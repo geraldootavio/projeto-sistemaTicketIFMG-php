@@ -1,78 +1,140 @@
 <?php
 session_start();
 require_once 'config/db.php';
+require_once 'config/funcoes.php';
+
+// Se o usuário já estiver logado, redireciona para o painel correto (Admin ou Aluno)
+if (!empty($_SESSION['usuario_id'])) {
+    if (!empty($_SESSION['is_admin'])) {
+        header("Location: admin.php");
+    } else {
+        header("Location: painel.php");
+    }
+    exit();
+}
 
 $erro = '';
+$sucesso = '';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $matricula = trim($_POST['matricula'] ?? '');
-    $cpf = trim($_POST['cpf'] ?? '');
-    $nascimento = trim($_POST['data_nascimento'] ?? '');
+if (isset($_GET['cadastrado'])) {
+    $sucesso = "Cadastro realizado com sucesso! Faça login para acessar sua conta.";
+} elseif (isset($_GET['logout'])) {
+    $sucesso = "Sua sessão foi encerrada com segurança.";
+}
+
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
+    $login = trim($_POST['login'] ?? '');
     $senha = $_POST['senha'] ?? '';
 
-    if (!empty($matricula) && !empty($cpf) && !empty($nascimento) && !empty($senha)) {
-        $stmt = $pdo->prepare("SELECT * FROM usuarios WHERE matricula = ? AND cpf = ? AND data_nascimento = ?");
-        $stmt->execute([$matricula, $cpf, $nascimento]);
-        $usuario = $stmt->fetch();
+    if (!empty($login) && !empty($senha)) {
+        try {
+            // Permite login por E-mail, Matrícula ou CPF
+            $stmt = $pdo->prepare("SELECT * FROM usuarios WHERE email = ? OR matricula = ? OR cpf = ? LIMIT 1");
+            $stmt->execute([$login, $login, $login]);
+            $usuario = $stmt->fetch();
 
-        // Validação da senha com verificação de hash (em produção usar password_verify)
-        if ($usuario && ($senha === 'senha123' || password_verify($senha, $usuario['senha']))) {
-            $_SESSION['usuario_id'] = $usuario['id'];
-            $_SESSION['nome'] = $usuario['nome'];
-            header("Location: painel.php");
-            exit();
-        } else {
-            $erro = "Credenciais inválidas! Verifique Matrícula, CPF, Data de Nascimento ou Senha.";
+            if ($usuario) {
+                $senhaValida = false;
+
+                // Verifica se a senha corresponde ao hash seguro ou se é a senha legada do BD em texto puro
+                if (password_verify($senha, $usuario['senha'])) {
+                    $senhaValida = true;
+                } elseif ($usuario['senha'] === $senha) {
+                    $senhaValida = true;
+                    // Atualiza a senha legada em texto puro para hash seguro
+                    $novoHash = password_hash($senha, PASSWORD_DEFAULT);
+                    $updStmt = $pdo->prepare("UPDATE usuarios SET senha = ? WHERE id = ?");
+                    $updStmt->execute([$novoHash, $usuario['id']]);
+                }
+
+                if ($senhaValida) {
+                    $_SESSION['usuario_id'] = $usuario['id'];
+                    $_SESSION['nome'] = $usuario['nome'];
+                    $_SESSION['matricula'] = $usuario['matricula'];
+                    $_SESSION['is_admin'] = intval($usuario['is_admin'] ?? 0);
+
+                    if ($_SESSION['is_admin'] === 1) {
+                        header("Location: admin.php");
+                    } else {
+                        header("Location: painel.php");
+                    }
+                    exit();
+                } else {
+                    $erro = "Senha incorreta. Por favor, tente novamente.";
+                }
+            } else {
+                $erro = "Usuário não encontrado. Verifique seu e-mail, matrícula ou CPF.";
+            }
+        } catch (PDOException $e) {
+            $erro = "Erro de conexão ao autenticar: " . $e->getMessage();
         }
     } else {
-        $erro = "Todos os campos de verificação de identidade são obrigatórios.";
+        $erro = "Por favor, preencha todos os campos.";
     }
 }
 ?>
-<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
-<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="pt-br" lang="pt-br">
+<!DOCTYPE html>
+<html lang="pt-br">
 <head>
-    <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+    <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Acesso — RU IFMG Campus Ouro Preto</title>
+    <title>Login — RU IFMG</title>
     <link rel="stylesheet" type="text/css" href="css/estilo.css" />
 </head>
 <body>
-    <div class="cabecalho">
-        <h1>RU - IFMG</h1>
-        <p>Campus Ouro Preto | Venda Online e Acesso</p>
-    </div>
+    <div class="auth-wrapper">
+        <div class="brand-header">
+            <div class="logo-badge">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M18 2v6a3 3 0 0 1-3 3 3 3 0 0 1-3-3V2"></path>
+                    <path d="M15 2v16"></path>
+                    <path d="M7 2v10a2 2 0 0 0 2 2 2 2 0 0 0 2-2V2"></path>
+                    <path d="M9 2v20"></path>
+                </svg>
+            </div>
+            <h1 class="brand-title">Restaurante Universitário</h1>
+            <p class="brand-subtitle">IFMG · Sistema de Ticket Alimentação</p>
+        </div>
 
-    <div class="container">
-        <h2>Identificação do Estudante</h2>
-        
-        <?php if (!empty($erro)): ?>
-            <div class="alerta alerta-erro"><?php echo htmlspecialchars($erro); ?></div>
-        <?php endif; ?>
-
-        <form action="index.php" method="post">
-            <div class="form-group">
-                <label for="matricula">Matrícula Acadêmica:</label>
-                <input type="text" id="matricula" name="matricula" class="form-control" placeholder="Ex: 20231010" required="required" />
+        <div class="auth-card">
+            <div class="auth-card-header">
+                <h2 class="auth-card-title">Acessar Conta</h2>
             </div>
 
-            <div class="form-group">
-                <label for="cpf">CPF (Verificador de Identidade):</label>
-                <input type="text" id="cpf" name="cpf" class="form-control" placeholder="123.456.789-00" required="required" />
-            </div>
+            <?php if (!empty($sucesso)): ?>
+                <div class="alerta alerta-sucesso"><?php echo htmlspecialchars($sucesso); ?></div>
+            <?php endif; ?>
 
-            <div class="form-group">
-                <label for="data_nascimento">Data de Nascimento:</label>
-                <input type="date" id="data_nascimento" name="data_nascimento" class="form-control" required="required" />
-            </div>
+            <?php if (!empty($erro)): ?>
+                <div class="alerta alerta-erro"><?php echo htmlspecialchars($erro); ?></div>
+            <?php endif; ?>
 
-            <div class="form-group">
-                <label for="senha">Senha de Acesso ao Sistema:</label>
-                <input type="password" id="senha" name="senha" class="form-control" required="required" />
-            </div>
+            <form action="index.php" method="post">
+                <div class="form-group">
+                    <label for="login" class="form-label">Matrícula, E-mail ou CPF</label>
+                    <input type="text" id="login" name="login" class="form-control" placeholder="Ex: 202310045, admin@ifmg.edu.br ou CPF" value="<?php echo htmlspecialchars($_POST['login'] ?? ''); ?>" required autofocus />
+                </div>
 
-            <button type="submit" class="btn">Acessar Sistema</button>
-        </form>
+                <div class="form-group">
+                    <div class="label-row">
+                        <label for="senha" class="form-label">Senha</label>
+                    </div>
+                    <div class="input-container">
+                        <input type="password" id="senha" name="senha" class="form-control" placeholder="Sua senha de acesso" required />
+                    </div>
+                </div>
+
+                <button type="submit" class="btn-primary">Entrar no Sistema</button>
+            </form>
+
+            <div class="auth-card-footer">
+                Não tem uma conta? <a href="cadastro.php">Cadastre-se aqui</a>
+            </div>
+        </div>
+
+        <footer class="auth-footer">
+            IFMG © 2026 · Restaurante Universitário
+        </footer>
     </div>
 </body>
 </html>
